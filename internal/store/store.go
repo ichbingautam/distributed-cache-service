@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"sync"
@@ -142,15 +143,19 @@ func (s *Store) deleteInternal(key string) {
 }
 
 // StartCleanup starts a background goroutine that periodically removes expired items.
-// The cleanup runs at the specified interval.
-// Note: This function spawns a goroutine and does not provide a way to stop it in this simple implementation.
-// It is intended to be called once at application startup.
-func (s *Store) StartCleanup(interval time.Duration) {
+// The cleanup runs at the specified interval until ctx is cancelled.
+// Callers should cancel ctx during shutdown to stop the goroutine.
+func (s *Store) StartCleanup(ctx context.Context, interval time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			s.deleteExpired()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.deleteExpired()
+			}
 		}
 	}()
 }
@@ -162,7 +167,7 @@ func (s *Store) deleteExpired() {
 
 	for k, v := range s.items {
 		if v.Expiration > 0 && now > v.Expiration {
-			delete(s.items, k)
+			s.deleteInternal(k)
 		}
 	}
 }
